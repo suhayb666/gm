@@ -1,0 +1,206 @@
+import pandas as pd
+from bs4 import BeautifulSoup
+import time
+import random
+import os
+from selenium import webdriver
+from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from webdriver_manager.chrome import ChromeDriverManager
+
+def create_driver():
+    """
+    Create a new Chrome driver in headless mode for AWS
+    """
+    options = webdriver.ChromeOptions()
+    
+    # Headless mode
+    options.add_argument("--headless=new")
+    options.add_argument("--no-sandbox")
+    options.add_argument("--disable-dev-shm-usage")
+    options.add_argument("--disable-gpu")
+    options.add_argument("--window-size=1920,1080")
+    
+    # User agent
+    options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
+    
+    # Performance optimizations
+    options.add_argument("--disable-blink-features=AutomationControlled")
+    options.add_argument("--disable-extensions")
+    options.add_argument("--disable-plugins")
+    options.add_argument("--disable-images")  # Disable image loading for speed
+    options.add_argument("--disable-javascript")  # Try without JS first
+    
+    # AWS-specific settings
+    options.add_argument("--disable-dev-shm-usage")
+    options.add_argument("--single-process")  # AWS might need this
+    
+    service = Service(ChromeDriverManager().install())
+    driver = webdriver.Chrome(service=service, options=options)
+    
+    return driver
+
+def extract_product_links_from_page(driver, page_num):
+    """
+    Extract product image links from a single page
+    """
+    products = []
+    
+    try:
+        # Wait for products to load
+        WebDriverWait(driver, 10).until(
+            EC.presence_of_element_located((By.CLASS_NAME, "catalog-product"))
+        )
+        
+        soup = BeautifulSoup(driver.page_source, 'html.parser')
+        
+        # Find all product containers
+        product_containers = soup.find_all('div', class_='catalog-product')
+        
+        for product in product_containers:
+            product_data = {}
+            
+            # Find the product image link
+            image_link = product.find('a', class_='product-image-link')
+            
+            if image_link:
+                # Extract href (relative URL)
+                href = image_link.get('href', '')
+                if href:
+                    # Convert to absolute URL
+                    base_url = 'https://g.oempartsonline.com/wheels'
+                    product_data['product-image-link href'] = base_url + href if href.startswith('/') else href
+                
+                # Extract image src
+                img_tag = image_link.find('img')
+                if img_tag:
+                    img_src = img_tag.get('src', '')
+                    # Handle protocol-relative URLs
+                    if img_src.startswith('//'):
+                        img_src = 'https:' + img_src
+                    product_data['product-image-link src'] = img_src
+                
+                # Extract product title for reference
+                title_elem = product.find('h2')
+                if title_elem:
+                    product_data['Product Title'] = title_elem.text.strip()
+                
+                # Extract part number for reference
+                part_num = product.find('a', title=True)
+                if part_num:
+                    product_data['Part Number'] = part_num.get('title', '').strip()
+                
+                products.append(product_data)
+        
+        print(f"  ✓ Extracted {len(products)} products from page {page_num}")
+        return products
+        
+    except Exception as e:
+        print(f"  ✗ Error extracting products from page {page_num}: {e}")
+        return []
+
+def ensure_output_directory(output_dir):
+    """
+    Ensure output directory exists, create if it doesn't
+    """
+    if not os.path.exists(output_dir):
+        try:
+            os.makedirs(output_dir, exist_ok=True)
+            print(f"✓ Created output directory: {output_dir}")
+        except Exception as e:
+            print(f"✗ Error creating directory {output_dir}: {e}")
+            return False
+    return True
+
+def scrape_all_pages(base_url, output_file):
+    """
+    Scrape all pages until no more products, save to Excel, using headless Chrome
+    """
+    # Ensure output directory exists
+    output_dir = os.path.dirname(output_file)
+    if output_dir and not ensure_output_directory(output_dir):
+        print("Failed to create output directory. Exiting.")
+        return None
+    
+    all_products = []
+    page_num = 1
+    max_pages = 200  # Safety limit
+    
+    while page_num <= max_pages:
+        # Random delay between pages (3-7 seconds)
+        if page_num > 1:
+            delay = random.uniform(3, 7)
+            print(f"\nWaiting {delay:.2f} seconds before next page...")
+            time.sleep(delay)
+        
+        print(f"\nProcessing page {page_num}...")
+        driver = create_driver()
+        
+        try:
+            page_url = base_url if page_num == 1 else f"{base_url}?page={page_num}"
+            print(f"  Fetching: {page_url}")
+            
+            driver.get(page_url)
+            time.sleep(3)  # Wait for page load
+            
+            # Extract products
+            products = extract_product_links_from_page(driver, page_num)
+            
+            if not products:
+                print(f"No more products found on page {page_num}. Stopping.")
+                break
+            
+            all_products.extend(products)
+            
+            # Save progress every 5 pages
+            if page_num % 5 == 0:
+                df_temp = pd.DataFrame(all_products)
+                df_temp.to_excel(output_file, index=False)
+                print(f"  ✓ Progress saved: {len(all_products)} products so far")
+            
+            # Additional random delay
+            time.sleep(random.uniform(2, 4))
+        
+        except Exception as e:
+            print(f"Error processing page {page_num}: {e}")
+            break
+        
+        finally:
+            driver.quit()
+        
+        page_num += 1
+    
+    # Final save
+    if all_products:
+        df_final = pd.DataFrame(all_products)
+        df_final.to_excel(output_file, index=False)
+        print(f"\n✓ Scraping completed! Total products extracted: {len(all_products)}")
+        print(f"✓ Data saved to {output_file}")
+        print(f"✓ File permissions: {oct(os.stat(output_file).st_mode)[-3:]}")
+    else:
+        print("\n✗ No products extracted.")
+    
+    return df_final if all_products else None
+
+# Main execution
+if __name__ == "__main__":
+    # Base URL for the search
+    base_url = "https://g.oempartsonline.com/wheels"
+    
+    # Output file path for AWS (Linux path)
+    output_dir = "/home/ubuntu/gm"
+    output_file = os.path.join(output_dir, "wheelslist.xlsx")
+    
+    print("=" * 60)
+    print("Starting GM Parts listing scraper (AWS Headless Mode)...")
+    print("=" * 60)
+    print(f"Target: {base_url}")
+    print(f"Output: {output_file}")
+    print(f"System: AWS EC2 Instance")
+    print("=" * 60)
+    print()
+    
+    scrape_all_pages(base_url, output_file)
+    print("\nProcess completed!")
