@@ -16,26 +16,35 @@ def create_driver():
     """
     options = webdriver.ChromeOptions()
     
-    # Headless mode
-    options.add_argument("--headless=new")
+    # Critical AWS settings - must come first
     options.add_argument("--no-sandbox")
     options.add_argument("--disable-dev-shm-usage")
     options.add_argument("--disable-gpu")
+    
+    # Headless mode - use old syntax for AWS compatibility
+    options.add_argument("--headless")
     options.add_argument("--window-size=1920,1080")
     
     # User agent
-    options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
+    options.add_argument("user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
     
-    # Performance optimizations
+    # Performance and stability optimizations
     options.add_argument("--disable-blink-features=AutomationControlled")
     options.add_argument("--disable-extensions")
     options.add_argument("--disable-plugins")
-    options.add_argument("--disable-images")  # Disable image loading for speed
-    options.add_argument("--disable-javascript")  # Try without JS first
+    options.add_argument("--disable-images")
+    options.add_argument("--disable-sync")
+    options.add_argument("--disable-background-networking")
+    options.add_argument("--disable-background-timer-throttling")
+    options.add_argument("--disable-breakpad")
+    options.add_argument("--disable-client-side-phishing-detection")
+    options.add_argument("--disable-default-apps")
+    options.add_argument("--disable-preconnect")
+    options.add_argument("--disable-component-extensions-with-background-pages")
+    options.add_argument("--disable-component-update")
     
-    # AWS-specific settings
-    options.add_argument("--disable-dev-shm-usage")
-    options.add_argument("--single-process")  # AWS might need this
+    # AWS EC2 specific
+    options.add_argument("--disable-setuid-sandbox")
     
     service = Service(ChromeDriverManager().install())
     driver = webdriver.Chrome(service=service, options=options)
@@ -49,10 +58,13 @@ def extract_product_links_from_page(driver, page_num):
     products = []
     
     try:
-        # Wait for products to load
-        WebDriverWait(driver, 10).until(
+        # Wait for page to load - shorter timeout
+        WebDriverWait(driver, 15).until(
             EC.presence_of_element_located((By.CLASS_NAME, "catalog-product"))
         )
+        
+        # Extra wait to ensure content is rendered
+        time.sleep(2)
         
         soup = BeautifulSoup(driver.page_source, 'html.parser')
         
@@ -143,7 +155,7 @@ def scrape_all_pages(base_url, output_file):
             print(f"  Fetching: {page_url}")
             
             driver.get(page_url)
-            time.sleep(3)  # Wait for page load
+            time.sleep(5)  # Longer wait for AWS
             
             # Extract products
             products = extract_product_links_from_page(driver, page_num)
@@ -161,11 +173,14 @@ def scrape_all_pages(base_url, output_file):
                 print(f"  ✓ Progress saved: {len(all_products)} products so far")
             
             # Additional random delay
-            time.sleep(random.uniform(2, 4))
+            time.sleep(random.uniform(3, 6))
         
         except Exception as e:
-            print(f"Error processing page {page_num}: {e}")
-            break
+            print(f"✗ Error processing page {page_num}: {e}")
+            # Continue to next page instead of breaking
+            page_num += 1
+            time.sleep(5)
+            continue
         
         finally:
             driver.quit()
