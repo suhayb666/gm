@@ -126,9 +126,15 @@ def ensure_output_directory(output_dir):
             return False
     return True
 
-def scrape_all_pages(base_url, output_file):
+def scrape_all_pages(base_url, output_file, start_page=1, max_pages=600):
     """
     Scrape all pages until no more products, save to Excel, using headless Chrome
+    
+    Args:
+        base_url: The URL to scrape
+        output_file: Path to save the Excel file
+        start_page: Starting page number (default 1)
+        max_pages: Maximum pages to scrape (default 600)
     """
     # Ensure output directory exists
     output_dir = os.path.dirname(output_file)
@@ -137,8 +143,17 @@ def scrape_all_pages(base_url, output_file):
         return None
     
     all_products = []
-    page_num = 1
-    max_pages = 200  # Safety limit
+    page_num = start_page
+    
+    # If starting from a page > 1, try to load existing data
+    if start_page > 1 and os.path.exists(output_file):
+        try:
+            existing_df = pd.read_excel(output_file)
+            all_products = existing_df.to_dict('records')
+            print(f"✓ Loaded {len(all_products)} existing products from {output_file}")
+        except Exception as e:
+            print(f"⚠ Could not load existing file: {e}")
+            all_products = []
     
     while page_num <= max_pages:
         # Random delay between pages (3-7 seconds)
@@ -208,14 +223,22 @@ if __name__ == "__main__":
     output_dir = "/home/ubuntu/gm"
     output_file = os.path.join(output_dir, "wheelslist.xlsx")
     
+    # ===== CONFIGURATION =====
+    # Change these values to control scraping
+    START_PAGE = 201          # Set to 201 to resume from page 201
+    MAX_PAGES = 600         # Maximum pages to scrape (550+)
+    # ========================
+    
     print("=" * 60)
     print("Starting GM Parts listing scraper (AWS Headless Mode)...")
     print("=" * 60)
     print(f"Target: {base_url}")
     print(f"Output: {output_file}")
+    print(f"Start Page: {START_PAGE}")
+    print(f"Max Pages: {MAX_PAGES}")
     print(f"System: AWS EC2 Instance")
     print("=" * 60)
     print()
     
-    scrape_all_pages(base_url, output_file)
+    scrape_all_pages(base_url, output_file, start_page=START_PAGE, max_pages=MAX_PAGES)
     print("\nProcess completed!")
